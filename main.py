@@ -37,7 +37,7 @@ from bracket import (
     start_test_bracket,
     get_bracket_status_text,
     force_bracket_advance,
-    restore_pre_bracket_name,
+    restore_pre_bracket_server,
 )
 import bestof
 import credits
@@ -1247,11 +1247,15 @@ async def bracket_cancel(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     cancel_bracket(bracket["id"])
     msg = "🗑️ Active bracket cancelled and removed."
-    # A real bracket may have changed the server name mid-run; put it back.
+    # A real bracket may have changed the server name and icon mid-run; put them back.
     if bracket["year"] != 0:
-        restored = await restore_pre_bracket_name(client, interaction.guild_id)
-        if restored:
+        restored, icon_restored = await restore_pre_bracket_server(client, interaction.guild_id)
+        if restored and icon_restored:
+            msg += f"\nServer name restored to **{restored}**, and the server icon put back."
+        elif restored:
             msg += f"\nServer name restored to **{restored}**."
+        elif icon_restored:
+            msg += "\nServer icon put back."
     await interaction.followup.send(msg, ephemeral=True)
 
 

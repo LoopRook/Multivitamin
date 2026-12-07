@@ -127,6 +127,16 @@ CREATE TABLE IF NOT EXISTS brackets (
 )
 """
 
+# The server icon from just before a bracket started, so /bracket cancel can put
+# it back. Its own table (not server_config) so the image isn't loaded on every
+# get_config. A row with icon NULL means the server had no icon.
+_CREATE_BRACKET_PRE_ICON = """
+CREATE TABLE IF NOT EXISTS bracket_pre_icon (
+    guild_id INTEGER PRIMARY KEY,
+    icon     BLOB
+)
+"""
+
 _CREATE_SEASONS = """
 CREATE TABLE IF NOT EXISTS seasons (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +292,7 @@ def init_db() -> None:
         conn.execute(_CREATE_BRACKET_ENTRIES)
         conn.execute(_CREATE_BRACKET_MATCHUPS)
         conn.execute(_CREATE_SEASONS)
+        conn.execute(_CREATE_BRACKET_PRE_ICON)
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_seasons_guild_name ON seasons(guild_id, name COLLATE NOCASE)")
         conn.execute(_CREATE_CUSTOM_FEATURES)
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_features_guild_name ON custom_features(guild_id, name COLLATE NOCASE)")
@@ -717,6 +728,26 @@ def get_bracket_history(guild_id: int, limit: int = 15) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def save_pre_bracket_icon(guild_id: int, icon: bytes | None) -> None:
+    """Record the server icon before a bracket (None = the server had no icon)."""
+    with db_conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO bracket_pre_icon (guild_id, icon) VALUES (?, ?)",
+                     (guild_id, icon))
+        conn.commit()
+
+
+def get_pre_bracket_icon(guild_id: int) -> sqlite3.Row | None:
+    """The recorded pre-bracket icon row, or None if none was recorded."""
+    with db_conn() as conn:
+        return conn.execute("SELECT icon FROM bracket_pre_icon WHERE guild_id=?", (guild_id,)).fetchone()
+
+
+def clear_pre_bracket_icon(guild_id: int) -> None:
+    with db_conn() as conn:
+        conn.execute("DELETE FROM bracket_pre_icon WHERE guild_id=?", (guild_id,))
+        conn.commit()
+
+
 def cancel_bracket(bracket_id: int) -> None:
     """Hard-delete a bracket and all its entries/matchups. Used for test cleanup."""
     with db_conn() as conn:
@@ -740,7 +771,8 @@ def reset_guild(guild_id: int) -> None:
             "DELETE FROM bracket_entries WHERE bracket_id IN (SELECT id FROM brackets WHERE guild_id=?)",
             (guild_id,))
         for table in ("brackets", "rename_posts", "best_of_nominations", "seasons",
-                      "custom_features", "picks_history", "bot_admins", "server_config"):
+                      "custom_features", "picks_history", "bot_admins", "server_config",
+                      "bracket_pre_icon"):
             conn.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
         conn.commit()
 

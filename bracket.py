@@ -27,6 +27,7 @@ from db_utils import (
     get_active_round_matchups, set_matchup_winner,
     get_round_winners_ordered, advance_bracket_round, complete_bracket,
     set_bracket_champion, set_bracket_entry_icon, get_season,
+    save_pre_bracket_icon, get_pre_bracket_icon, clear_pre_bracket_icon,
 )
 import credits
 
@@ -429,13 +430,51 @@ async def _drive_server_name(
     return await _rename_guild(client, guild_id, name, entry=entry, bracket=bracket)
 
 
-async def restore_pre_bracket_name(client: discord.Client, guild_id: int) -> str | None:
-    """Restore the server name saved when the bracket started (used on cancel). Returns the name if applied."""
-    cfg  = get_config(guild_id)
-    name = cfg["pre_bracket_name"]
-    if name and await _rename_guild(client, guild_id, name):
-        return name
-    return None
+async def _remember_pre_bracket_server(guild_id: int, guild) -> None:
+    """
+    Save the server name and icon as they are before a bracket starts, so
+    /bracket cancel can put them back. If the icon can't be read, none is
+    recorded and cancel leaves the icon as it is (rather than wrongly clearing it).
+    """
+    set_config(guild_id, "pre_bracket_name", guild.name)
+    try:
+        icon = await guild.icon.read() if guild.icon else None
+    except Exception as e:
+        log.warning("[%s] Couldn't save the pre-bracket server icon: %s", guild_id, e)
+        clear_pre_bracket_icon(guild_id)
+        return
+    save_pre_bracket_icon(guild_id, icon)
+
+
+async def restore_pre_bracket_server(client: discord.Client, guild_id: int) -> tuple[str | None, bool]:
+    """
+    Put back the server name and icon saved when the bracket started (used on
+    cancel). Returns (name restored or None, whether the icon was restored).
+    Brackets started before icons were saved restore the name only.
+    """
+    from image_utils import truncate_to_100_chars
+    name = get_config(guild_id)["pre_bracket_name"]
+    saved = get_pre_bracket_icon(guild_id)
+    if saved is None:
+        return (name if name and await _rename_guild(client, guild_id, name) else None), False
+
+    guild = client.get_guild(guild_id)
+    if not guild:
+        return None, False
+    edit = {"icon": saved["icon"]}               # None removes an icon the bracket added
+    if name:
+        edit = {"name": truncate_to_100_chars(name), **edit}
+    try:
+        await guild.edit(**edit)
+    except discord.Forbidden:
+        await _warn_rename_forbidden(client, guild_id)
+        return None, False
+    except discord.HTTPException as e:
+        log.error("[%s] Couldn't restore the pre-bracket icon (%s); restoring the name only.", guild_id, e)
+        return (name if name and await _rename_guild(client, guild_id, name) else None), False
+    clear_pre_bracket_icon(guild_id)
+    log.info('[%s] Restored pre-bracket server name "%s" and icon.', guild_id, name)
+    return name or None, True
 
 
 _MIN_ROTATE_MINUTES = 10  # keep guild renames spaced out (Discord ~2 / 10 min cap)
@@ -512,6 +551,7 @@ async def _crown_champion(
     if bracket["year"] != 0:
         set_bracket_champion(bracket["id"], champion["quote"], champion["quote_user"],
                              _col(champion, "quote_uid"))
+        clear_pre_bracket_icon(guild_id)   # only needed to undo a cancel; the bracket is done
 
     renamed = False
     if bracket["year"] != 0:
@@ -1120,7 +1160,7 @@ async def _start_range_bracket(
     _rename_forbidden_warned.discard(guild_id)
     _pre = client.get_guild(guild_id)
     if _pre:
-        set_config(guild_id, "pre_bracket_name", _pre.name)
+        await _remember_pre_bracket_server(guild_id, _pre)
 
     bracket_size = size         or cfg["bracket_size"]         or 8
     voting_hours = voting_hours or cfg["bracket_voting_hours"] or 24

@@ -316,3 +316,49 @@ def test_create_bracket_entry_stores_source_ids():
     assert (row["source_channel_id"], row["source_message_id"]) == (5, 100)
     legacy = db_utils.get_bracket_entry(db_utils.create_bracket_entry(bid, 2, "q2", "u", 1))
     assert legacy["source_channel_id"] is None and legacy["source_message_id"] is None
+
+
+class _Asset:
+    def __init__(self, data):
+        self._data = data
+
+    async def read(self):
+        return self._data
+
+
+def test_pre_bracket_server_restores_name_and_icon(gid):
+    g = FakeGuild("Before")
+    g.icon = _Asset(b"OLD-ICON")
+    run(bracket._remember_pre_bracket_server(gid, g))
+    g.name = "Bracket winner"                                    # the bracket ran
+    name, icon_restored = run(bracket.restore_pre_bracket_server(FakeClient(g), gid))
+    assert (name, icon_restored) == ("Before", True)
+    assert g.calls[-1] == {"name": "Before", "icon": b"OLD-ICON"}
+    assert db_utils.get_pre_bracket_icon(gid) is None            # not kept after restoring
+
+
+def test_pre_bracket_server_without_icon_removes_bracket_icon(gid):
+    g = FakeGuild("Before")                                      # no icon before the bracket
+    run(bracket._remember_pre_bracket_server(gid, g))
+    g.name = "Bracket winner"
+    _, icon_restored = run(bracket.restore_pre_bracket_server(FakeClient(g), gid))
+    assert icon_restored and g.calls[-1] == {"name": "Before", "icon": None}
+
+
+def test_pre_bracket_server_unrecorded_icon_left_alone(gid):
+    # Brackets started before the icon was saved: restore the name only.
+    db_utils.set_config(gid, "pre_bracket_name", "Before")
+    g = FakeGuild("Bracket winner")
+    name, icon_restored = run(bracket.restore_pre_bracket_server(FakeClient(g), gid))
+    assert (name, icon_restored) == ("Before", False)
+    assert "icon" not in g.calls[-1]
+
+
+def test_pre_bracket_icon_unreadable_is_not_recorded(gid):
+    class Broken:
+        async def read(self):
+            raise discord.HTTPException(type("R", (), {"status": 500, "reason": "x"})(), "cdn")
+    g = FakeGuild("Before")
+    g.icon = Broken()
+    run(bracket._remember_pre_bracket_server(gid, g))
+    assert db_utils.get_pre_bracket_icon(gid) is None            # cancel will leave the icon alone

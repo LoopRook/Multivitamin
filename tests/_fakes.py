@@ -7,10 +7,13 @@ class FakeGuild:
         self.name = name
         self.edits = []
         self.icons = []   # icon= passed with each edit (None when the edit set no icon)
+        self.calls = []   # full kwargs of each edit (tells "icon=None" from "no icon given")
+        self.icon = None  # discord.Asset-like: has async read()
 
     async def edit(self, name=None, **kw):
         self.edits.append(name)
         self.icons.append(kw.get("icon"))
+        self.calls.append({"name": name, **kw})
         self.name = name
 
 

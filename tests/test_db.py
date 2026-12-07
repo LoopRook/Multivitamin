@@ -107,3 +107,14 @@ def test_rename_post_records_icon_source(gid):
     db_utils.store_rename_post(gid, gid * 10 + 1, 5, "q2", "u", 1)          # no source: legacy-shaped row
     assert db_utils.get_rename_post(5, gid * 10 + 1)["icon_message_id"] is None
     assert db_utils.get_rename_post(5, 12345) is None
+
+
+def test_pre_bracket_icon_roundtrip_and_reset(gid):
+    assert db_utils.get_pre_bracket_icon(gid) is None
+    db_utils.save_pre_bracket_icon(gid, b"img")
+    assert db_utils.get_pre_bracket_icon(gid)["icon"] == b"img"
+    db_utils.save_pre_bracket_icon(gid, None)                    # recorded: "server had no icon"
+    row = db_utils.get_pre_bracket_icon(gid)
+    assert row is not None and row["icon"] is None
+    db_utils.reset_guild(gid)
+    assert db_utils.get_pre_bracket_icon(gid) is None
