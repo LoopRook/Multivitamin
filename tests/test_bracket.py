@@ -90,6 +90,54 @@ def test_drive_server_name_passes_entry_icon(monkeypatch):
     assert isinstance(g.icons[-1], bytes)
 
 
+class _IconAtt:
+    def __init__(self, aid, data):
+        self.id, self._data, self.content_type = aid, data, "image/png"
+
+    async def read(self):
+        return self._data
+
+
+class _IconChannel:
+    """Serves fetch_message for the icon channel; raises NotFound for unknown ids."""
+    def __init__(self, msgs):
+        self._msgs = msgs
+
+    async def fetch_message(self, mid):
+        if mid not in self._msgs:
+            raise discord.NotFound(type("R", (), {"status": 404, "reason": "Not Found"})(), "gone")
+        return self._msgs[mid]
+
+
+def _entry_with_icon_source(gid, icon_source):
+    db_utils.store_rename_post(gid, gid * 10 + 5, 5, "Q", "u", 1, icon_source=icon_source)
+    return {"id": 1, "bracket_id": 5, "quote": "Q", "source_channel_id": 5, "source_message_id": gid * 10 + 5}
+
+
+def test_entry_icon_prefers_original_image(gid, monkeypatch):
+    import types
+    msg = types.SimpleNamespace(attachments=[_IconAtt(10, b"other"), _IconAtt(11, b"ORIGINAL")])
+    cl = FakeClient(FakeGuild("S"), _IconChannel({8: msg}))
+
+    async def no_card(*a):
+        raise AssertionError("must not fall back to the card when the original exists")
+    monkeypatch.setattr(bracket, "_get_card_bytes", no_card)
+    entry = _entry_with_icon_source(gid, (7, 8, 11))
+    assert run(bracket._entry_icon(cl, gid, entry, None, [])) == b"ORIGINAL"
+
+
+def test_entry_icon_falls_back_to_card_crop_when_original_gone(gid, monkeypatch):
+    import image_utils
+    card = _red_card()
+
+    async def fake_card(entry, bracket_id, client, rename_posts):
+        return card
+    monkeypatch.setattr(bracket, "_get_card_bytes", fake_card)
+    cl = FakeClient(FakeGuild("S"), _IconChannel({}))           # icon post was deleted
+    entry = _entry_with_icon_source(gid, (7, 8, 11))
+    assert run(bracket._entry_icon(cl, gid, entry, None, [])) == image_utils.icon_from_card(card)
+
+
 def test_rotate_round_pacing_slice_and_guards(monkeypatch):
     now = datetime.now(pytz.utc)
     ends = (now + timedelta(hours=1.5)).isoformat()  # 4h window, start now-2.5h -> slot 1h -> idx 2

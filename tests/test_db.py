@@ -97,3 +97,13 @@ def test_bracket_champion_history_excludes_tests(gid):
     assert len(hist) == 1
     assert hist[0]["champion_quote"] == "The Champion"
     assert hist[0]["champion_user"] == "Sam"
+
+
+def test_rename_post_records_icon_source(gid):
+    db_utils.store_rename_post(gid, gid * 10, 5, "q", "u", 1, "url", icon_user="i", icon_uid=2,
+                               icon_source=(7, 8, 9))
+    row = db_utils.get_rename_post(5, gid * 10)
+    assert (row["icon_channel_id"], row["icon_message_id"], row["icon_attachment_id"]) == (7, 8, 9)
+    db_utils.store_rename_post(gid, gid * 10 + 1, 5, "q2", "u", 1)          # no source: legacy-shaped row
+    assert db_utils.get_rename_post(5, gid * 10 + 1)["icon_message_id"] is None
+    assert db_utils.get_rename_post(5, 12345) is None

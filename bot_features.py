@@ -247,11 +247,16 @@ async def get_random_icon(
     channel,
     cooldown_counts: dict[int, int] | None = None,
     recent_items: set | None = None,
-) -> tuple[str | None, str | None, int | None]:
+) -> tuple[str | None, str | None, int | None, tuple[int, int, int] | None]:
+    """
+    Returns (url, display_name, user_id, source). *source* is the picked image's
+    (channel_id, message_id, attachment_id): the URL expires, but these let the
+    original be re-fetched later (a bracket sets it as the server icon).
+    """
     if channel is None:
-        return None, None, None
-    fresh: dict[int, tuple[str, str, int]] = {}
-    full:  dict[int, tuple[str, str, int]] = {}
+        return None, None, None, None
+    fresh: dict[int, tuple] = {}
+    full:  dict[int, tuple] = {}
     scanned = 0
     async for msg in channel.history(limit=None, oldest_first=False):
         scanned += 1
@@ -261,20 +266,21 @@ async def get_random_icon(
         for att in msg.attachments:
             if not (att.content_type and att.content_type.startswith("image")):
                 continue
-            _reservoir_add(full, uid, msg.author.display_name, att.url)
+            item = (att.url, (channel.id, msg.id, att.id))
+            _reservoir_add(full, uid, msg.author.display_name, item)
             if not (recent_items and _strip_query(att.url) in recent_items):
-                _reservoir_add(fresh, uid, msg.author.display_name, att.url)
+                _reservoir_add(fresh, uid, msg.author.display_name, item)
     pool = fresh or full
     if not pool:
         log.info("[icon] scanned %d messages → 0 contributors", scanned)
-        return None, None, None
+        return None, None, None, None
     chosen_uid = _weighted_choice(pool, cooldown_counts or {})
-    url, name, count = pool[chosen_uid]
+    (url, source), name, count = pool[chosen_uid]
     log.info(
         "[icon] scanned %d messages → %d contributors (%d with fresh material) → picked image from %s (%d submissions)",
         scanned, len(full), len(fresh), name, count,
     )
-    return url, name, chosen_uid
+    return url, name, chosen_uid, source
 
 
 def _extract_candidate(msg, content_type: str) -> dict | None:
@@ -675,7 +681,7 @@ async def process_rename(
     recent_q = get_recent_pick_items(guild_id, "quote", nr_since)
     recent_i = {_strip_query(u) for u in get_recent_pick_items(guild_id, "icon", nr_since)}
 
-    (quote, quote_user, quote_uid), (image_url, icon_user, icon_uid) = await asyncio.gather(
+    (quote, quote_user, quote_uid), (image_url, icon_user, icon_uid, icon_source) = await asyncio.gather(
         get_random_quote(quote_channel, cooldown_counts=q_cd, is_blocked=rename_blocklist(cfg),
                          recent_items=recent_q),
         get_random_icon( icon_channel,  cooldown_counts=i_cd, recent_items=recent_i),
@@ -768,7 +774,8 @@ async def process_rename(
             img_url = sent.attachments[0].url if sent.attachments else None
             key = key or sent.id
             store_rename_post(guild_id, sent.id, sent.channel.id, quote, quote_user, quote_uid,
-                              img_url, icon_user=icon_user, icon_uid=icon_uid, rename_key=key)
+                              img_url, icon_user=icon_user, icon_uid=icon_uid, rename_key=key,
+                              icon_source=icon_source)
             if not cfg["voting_enabled_at"]:
                 set_config(guild_id, "voting_enabled_at", datetime.now(pytz.utc).isoformat())
 

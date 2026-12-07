@@ -20,7 +20,7 @@ import pytz
 
 from db_utils import (
     get_config, set_config, cancel_bracket,
-    get_rename_posts_in_range,
+    get_rename_posts_in_range, get_rename_post,
     create_bracket, get_active_bracket,
     create_bracket_entry, get_bracket_entry,
     create_bracket_matchup, update_matchup_posted,
@@ -316,12 +316,41 @@ async def _warn_rename_forbidden(client: discord.Client, guild_id: int) -> None:
             pass
 
 
+async def _original_icon(client: discord.Client, guild_id: int, entry) -> bytes | None:
+    """
+    The original icon image behind *entry*'s card, re-fetched from the icon post
+    its rename recorded (CDN URLs expire, so the message is fetched for a fresh
+    one). None for entries without a recorded source, or if the post is gone.
+    """
+    try:
+        src_chan, src_msg = _col(entry, "source_channel_id"), _col(entry, "source_message_id")
+        post = get_rename_post(src_chan, src_msg) if src_chan and src_msg else None
+        if not post or not _col(post, "icon_message_id"):
+            return None
+        channel = client.get_channel(post["icon_channel_id"])
+        if channel is None:
+            return None
+        msg = await channel.fetch_message(post["icon_message_id"])
+        att_id = _col(post, "icon_attachment_id")
+        att = next((a for a in msg.attachments if a.id == att_id), None)
+        return await att.read() if att else None
+    except Exception as e:
+        log.info("[%s] Original icon unavailable (%s); using the card's icon.", guild_id, e)
+        return None
+
+
 async def _entry_icon(client: discord.Client, guild_id: int, entry, bracket, rename_posts) -> bytes | None:
     """
-    The icon from *entry*'s card, for the server icon. None if it can't be had —
-    never raises, since a missing icon must not block the rename itself.
+    The server icon for *entry*: the original icon image when its rename recorded
+    where it came from, else the icon cropped out of the entry's card (entries
+    seeded from renames before sources were recorded, or a deleted icon post).
+    None if neither can be had. Never raises, since a missing icon must not
+    block the rename itself.
     """
     from image_utils import icon_from_card
+    original = await _original_icon(client, guild_id, entry)
+    if original:
+        return original
     try:
         if rename_posts is None:
             # Fallback posts for legacy entries / deleted source posts (see _get_card_bytes).
@@ -877,7 +906,7 @@ async def start_test_bracket(guild_id: int, client: discord.Client) -> tuple[boo
         import aiohttp
         _TIMEOUT = aiohttp.ClientTimeout(total=15)
 
-        icon_url, icon_user, icon_uid = await get_random_icon(icon_channel)
+        icon_url, icon_user, icon_uid, _ = await get_random_icon(icon_channel)
         if not icon_url:
             log.warning("Test card: no icon available for entry %s", entry_id)
             return

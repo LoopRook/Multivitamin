@@ -9,7 +9,7 @@ Moniker is a Discord bot that renames your server from community-submitted quote
 - **Server settings**: the channels, schedule, timezone, and options you configure. Needed to run the bot.
 - **Submitted content from the channels you designate**: for a quote or icon channel you point Moniker at, it reads messages to pick daily content, and it stores the selected quote text or image link, plus the submitter's Discord user ID and display name at the time it was picked.
 - **A log of past picks**: user ID, name, the item picked, and when. Used for fair rotation (so the same person or quote does not repeat) and for `/mystats`.
-- **Rename and bracket records**: the quotes posted on rename cards, who submitted them, message IDs, and bracket results. Used to seed and run brackets.
+- **Rename and bracket records**: the quotes posted on rename cards, who submitted them, message IDs (of each card and of the icon post it used), and bracket results. Used to seed and run brackets, and to set a bracket winner's original icon as the server icon.
 
 ## What Moniker does NOT do
 

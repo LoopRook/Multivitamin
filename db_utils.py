@@ -100,7 +100,10 @@ CREATE TABLE IF NOT EXISTS rename_posts (
     icon_uid    INTEGER,
     image_url   TEXT,
     posted_at   TEXT    NOT NULL,
-    rename_key  INTEGER            -- shared by every copy of one rename (first copy's message id)
+    rename_key  INTEGER,           -- shared by every copy of one rename (first copy's message id)
+    icon_channel_id    INTEGER,    -- where the card's icon was posted, so the original image can be
+    icon_message_id    INTEGER,    -- re-fetched later (e.g. as the server icon for a bracket rename)
+    icon_attachment_id INTEGER
 )
 """
 
@@ -226,6 +229,9 @@ _RENAME_POSTS_MIGRATIONS = [
     ("icon_user",  "TEXT"),
     ("icon_uid",   "INTEGER"),
     ("rename_key", "INTEGER"),
+    ("icon_channel_id",    "INTEGER"),
+    ("icon_message_id",    "INTEGER"),
+    ("icon_attachment_id", "INTEGER"),
 ]
 
 _BRACKET_MIGRATIONS = [
@@ -482,17 +488,31 @@ def store_rename_post(
     image_url: str | None = None,
     icon_user: str | None = None, icon_uid: int | None = None,
     rename_key: int | None = None,
+    icon_source: tuple[int, int, int | None] | None = None,
 ) -> None:
+    """*icon_source* is (channel_id, message_id, attachment_id) of the icon's original post."""
+    icon_chan, icon_msg, icon_att = icon_source or (None, None, None)
     with db_conn() as conn:
         conn.execute(
             "INSERT INTO rename_posts "
             "(guild_id, message_id, channel_id, quote, quote_user, quote_uid, "
-            " icon_user, icon_uid, image_url, posted_at, rename_key) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " icon_user, icon_uid, image_url, posted_at, rename_key, "
+            " icon_channel_id, icon_message_id, icon_attachment_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (guild_id, message_id, channel_id, quote, quote_user, quote_uid,
-             icon_user, icon_uid, image_url, datetime.now(timezone.utc).isoformat(), rename_key),
+             icon_user, icon_uid, image_url, datetime.now(timezone.utc).isoformat(), rename_key,
+             icon_chan, icon_msg, icon_att),
         )
         conn.commit()
+
+
+def get_rename_post(channel_id: int, message_id: int) -> sqlite3.Row | None:
+    """The tracked rename post for one posted card message, or None."""
+    with db_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM rename_posts WHERE channel_id=? AND message_id=?",
+            (channel_id, message_id),
+        ).fetchone()
 
 
 def rename_key(post) -> int:

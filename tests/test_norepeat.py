@@ -7,18 +7,20 @@ import db_utils
 run = asyncio.run
 
 
-def _msg(uid, content="", attachments=()):
+def _msg(uid, content="", attachments=(), mid=None):
     author = types.SimpleNamespace(id=uid, bot=False, display_name=f"user{uid}")
-    return types.SimpleNamespace(author=author, content=content, attachments=list(attachments))
+    return types.SimpleNamespace(id=mid or uid * 100, author=author, content=content,
+                                 attachments=list(attachments))
 
 
-def _att(url):
-    return types.SimpleNamespace(url=url, content_type="image/png")
+def _att(url, aid=None):
+    return types.SimpleNamespace(id=aid, url=url, content_type="image/png")
 
 
 class Chan:
-    def __init__(self, msgs):
+    def __init__(self, msgs, cid=77):
         self._msgs = msgs
+        self.id = cid
 
     def history(self, limit=None, oldest_first=False):
         async def gen():
@@ -57,8 +59,22 @@ def test_recent_icon_matches_despite_cdn_signature():
         _msg(2, attachments=[_att("https://cdn.discordapp.com/attachments/3/4/dog.png?ex=ccc")]),
     ])
     for _ in range(25):
-        url, _, uid = run(bf.get_random_icon(chan, recent_items={base}))
+        url, _, uid, _src = run(bf.get_random_icon(chan, recent_items={base}))
         assert uid == 2 and "dog.png" in url
+
+
+def test_random_icon_reports_its_source_message():
+    # The rename records where the icon came from so a bracket can later re-fetch
+    # the original image (CDN URLs expire; the message/attachment ids don't).
+    chan = Chan([_msg(1, attachments=[_att("https://cdn/x/a.png", aid=11),
+                                      _att("https://cdn/x/b.png", aid=12)], mid=500)], cid=9)
+    for _ in range(10):
+        url, _, _, src = run(bf.get_random_icon(chan))
+        assert src == (9, 500, 11 if url.endswith("a.png") else 12)
+
+
+def test_random_icon_empty_channel_has_no_source():
+    assert run(bf.get_random_icon(Chan([]))) == (None, None, None, None)
 
 
 def test_get_recent_pick_items_windowing(gid):
