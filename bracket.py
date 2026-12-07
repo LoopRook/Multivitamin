@@ -316,12 +316,38 @@ async def _warn_rename_forbidden(client: discord.Client, guild_id: int) -> None:
             pass
 
 
-async def _rename_guild(client: discord.Client, guild_id: int, name: str) -> bool:
+async def _entry_icon(client: discord.Client, guild_id: int, entry, bracket, rename_posts) -> bytes | None:
+    """
+    The icon from *entry*'s card, for the server icon. None if it can't be had —
+    never raises, since a missing icon must not block the rename itself.
+    """
+    from image_utils import icon_from_card
+    try:
+        if rename_posts is None:
+            # Fallback posts for legacy entries / deleted source posts (see _get_card_bytes).
+            rename_posts = []
+            if bracket is not None:
+                cfg = get_config(guild_id)
+                rename_posts = _rename_posts_for_bracket(guild_id, bracket, cfg, _guild_tz(cfg))
+        card = await _get_card_bytes(entry, entry["bracket_id"], client, rename_posts)
+    except Exception as e:
+        log.warning("[%s] Could not fetch card for server icon: %s", guild_id, e)
+        return None
+    return icon_from_card(card) if card else None
+
+
+async def _rename_guild(
+    client: discord.Client, guild_id: int, name: str,
+    entry=None, bracket=None, rename_posts: list | None = None,
+) -> bool:
     """
     Set the server name (truncated to Discord's 100-char cap). Idempotent — a
     no-op that returns True if the name is already set (so we never waste one of
     Discord's scarce guild-rename calls, ~2 per 10 min). Returns False on failure.
     On a missing-permission error, warns the bracket channel once (see above).
+
+    Given the bracket *entry* the name comes from, the server icon is set to that
+    entry's icon in the same edit. If the icon can't be had, only the name changes.
     """
     from image_utils import truncate_to_100_chars
     guild = client.get_guild(guild_id)
@@ -330,9 +356,20 @@ async def _rename_guild(client: discord.Client, guild_id: int, name: str) -> boo
     new_name = truncate_to_100_chars(name)
     if guild.name == new_name:
         return True
+    icon = await _entry_icon(client, guild_id, entry, bracket, rename_posts) if entry else None
     try:
-        await guild.edit(name=new_name)
-        log.info('[%s] Server renamed to: "%s"', guild_id, name)
+        if icon:
+            try:
+                await guild.edit(name=new_name, icon=icon)
+            except discord.Forbidden:
+                raise
+            except discord.HTTPException as e:
+                # A rejected image shouldn't cost the rename: retry with the name alone.
+                log.warning("[%s] Server icon rejected (%s); renaming without it.", guild_id, e)
+                await guild.edit(name=new_name)
+        else:
+            await guild.edit(name=new_name)
+        log.info('[%s] Server renamed to: "%s"%s', guild_id, name, " (with icon)" if icon else "")
         return True
     except discord.Forbidden:
         await _warn_rename_forbidden(client, guild_id)
@@ -344,7 +381,7 @@ async def _rename_guild(client: discord.Client, guild_id: int, name: str) -> boo
 
 async def _drive_server_name(
     client: discord.Client, guild_id: int, bracket, name: str,
-    bracket_channel: discord.TextChannel | None = None,
+    bracket_channel: discord.TextChannel | None = None, entry=None,
 ) -> bool:
     """
     Point the server name at *name* for a real bracket. For a **test** bracket
@@ -360,7 +397,7 @@ async def _drive_server_name(
             except discord.HTTPException:
                 pass
         return False
-    return await _rename_guild(client, guild_id, name)
+    return await _rename_guild(client, guild_id, name, entry=entry, bracket=bracket)
 
 
 async def restore_pre_bracket_name(client: discord.Client, guild_id: int) -> str | None:
@@ -422,7 +459,7 @@ async def _rotate_round_pacing_name(
     idx = max(0, min(int((now - start).total_seconds() // slot_seconds), n - 1))
     entry = get_bracket_entry(entry_ids[idx])
     if entry:
-        await _rename_guild(client, guild_id, entry["quote"])
+        await _rename_guild(client, guild_id, entry["quote"], entry=entry, bracket=bracket)
 
 
 async def _crown_champion(
@@ -449,7 +486,8 @@ async def _crown_champion(
 
     renamed = False
     if bracket["year"] != 0:
-        renamed = await _rename_guild(client, guild_id, champion["quote"])
+        renamed = await _rename_guild(client, guild_id, champion["quote"], entry=champion,
+                                      bracket=bracket, rename_posts=rename_posts)
         if renamed:
             log.info('[%s] Server name is the bracket champion: "%s"', guild_id, champion["quote"])
     else:
@@ -970,7 +1008,7 @@ async def force_bracket_advance(guild_id: int, client: discord.Client) -> tuple[
     # check_bracket_advancement). Round pacing stays frozen until the champion.
     if pacing == "daily" and last_winner_id is not None:
         _dw = get_bracket_entry(last_winner_id)
-        if _dw and await _drive_server_name(client, guild_id, bracket, _dw["quote"], bracket_channel):
+        if _dw and await _drive_server_name(client, guild_id, bracket, _dw["quote"], bracket_channel, entry=_dw):
             await bracket_channel.send(f'🏷️ Server renamed to the latest winner: **"{_dw["quote"]}"**')
 
     # Daily pacing: if matchups in this round remain unposted, post the next one
@@ -1295,7 +1333,7 @@ async def check_bracket_advancement(guild_id: int, client: discord.Client) -> No
     # step below is idempotent, so it won't double-edit.
     if _bracket_pacing(eff) == "daily" and last_winner_id is not None:
         _dw = get_bracket_entry(last_winner_id)
-        if _dw and await _drive_server_name(client, guild_id, bracket, _dw["quote"], bracket_channel):
+        if _dw and await _drive_server_name(client, guild_id, bracket, _dw["quote"], bracket_channel, entry=_dw):
             await bracket_channel.send(f'🏷️ Server renamed to the latest winner: **"{_dw["quote"]}"**')
 
     # Daily pacing: post the next unposted matchup now that this poll has

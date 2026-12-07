@@ -6,9 +6,11 @@ class FakeGuild:
     def __init__(self, name="Server"):
         self.name = name
         self.edits = []
+        self.icons = []   # icon= passed with each edit (None when the edit set no icon)
 
     async def edit(self, name=None, **kw):
         self.edits.append(name)
+        self.icons.append(kw.get("icon"))
         self.name = name
 
 

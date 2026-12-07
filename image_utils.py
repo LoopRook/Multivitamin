@@ -1,6 +1,7 @@
 import colorsys
 import datetime
 import logging
+import math
 import os
 import string
 from io import BytesIO
@@ -215,6 +216,32 @@ _BAR_GRADIENT = True    # timeline colour intensifies from Jan (dim) to Dec (ful
 _ICON_INSET = 25        # icon margin from the card edge
 _ICON_RADIUS = 28       # icon corner radius
 _CARD_RADIUS = _ICON_INSET + _ICON_RADIUS   # concentric with the icon's corners
+
+
+_CARD_W, _CARD_H = 800, 450
+
+
+def icon_from_card(card_bytes: bytes) -> bytes | None:
+    """
+    Recover the icon from a rendered card (see generate_card): the square on the
+    left at _ICON_INSET. Trimmed in past the rounded corners so the panel colour
+    doesn't show in them. Used to set the server icon from a bracket entry, whose
+    original icon isn't stored, only its card. Returns PNG bytes, or None if the
+    bytes aren't an image.
+    """
+    try:
+        card = Image.open(BytesIO(card_bytes)).convert("RGB")
+    except Exception:
+        return None
+    if card.size != (_CARD_W, _CARD_H):
+        card = card.resize((_CARD_W, _CARD_H))
+    side = _CARD_H - 2 * _ICON_INSET
+    trim = math.ceil(_ICON_RADIUS * (1 - 1 / math.sqrt(2))) + 1
+    left = top = _ICON_INSET + trim
+    icon = card.crop((left, top, _ICON_INSET + side - trim, _ICON_INSET + side - trim))
+    out = BytesIO()
+    icon.save(out, "PNG")
+    return out.getvalue()
 
 
 def _draw_tracked(draw, xy, text, font, fill, tracking):

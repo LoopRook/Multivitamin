@@ -45,6 +45,51 @@ def test_drive_server_name_real_vs_test():
     assert gt.edits == [] and any("would rename" in (m or "") for m in ch.sent)
 
 
+def _red_card() -> bytes:
+    """A real rendered card whose icon is solid red."""
+    import io
+    from PIL import Image
+    import image_utils
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (255, 0, 0)).save(buf, "PNG")
+    return run(image_utils.generate_card("A quote", "Q", "I", buf.getvalue())).getvalue()
+
+
+def test_rename_guild_sets_icon_from_entry_card(monkeypatch):
+    card = _red_card()
+
+    async def fake_card(entry, bracket_id, client, rename_posts):
+        return card
+    monkeypatch.setattr(bracket, "_get_card_bytes", fake_card)
+    g = FakeGuild("Old")
+    entry = {"id": 1, "bracket_id": 5, "quote": "New"}
+    assert run(bracket._rename_guild(FakeClient(g), 1, "New", entry=entry, rename_posts=[])) is True
+    assert g.edits == ["New"] and isinstance(g.icons[-1], bytes)
+
+
+def test_rename_guild_still_renames_when_card_missing(monkeypatch):
+    async def no_card(entry, bracket_id, client, rename_posts):
+        return None
+    monkeypatch.setattr(bracket, "_get_card_bytes", no_card)
+    g = FakeGuild("Old")
+    entry = {"id": 1, "bracket_id": 5, "quote": "New"}
+    assert run(bracket._rename_guild(FakeClient(g), 1, "New", entry=entry, rename_posts=[])) is True
+    assert g.edits == ["New"] and g.icons == [None]
+
+
+def test_drive_server_name_passes_entry_icon(monkeypatch):
+    card = _red_card()
+
+    async def fake_card(entry, bracket_id, client, rename_posts):
+        return card
+    monkeypatch.setattr(bracket, "_get_card_bytes", fake_card)
+    g = FakeGuild("Old")
+    entry = {"id": 1, "bracket_id": 5, "quote": "Winner"}
+    br = {"year": 2026, "range_start": None, "range_end": None}
+    assert run(bracket._drive_server_name(FakeClient(g), 1, br, "Winner", Channel(), entry=entry)) is True
+    assert isinstance(g.icons[-1], bytes)
+
+
 def test_rotate_round_pacing_slice_and_guards(monkeypatch):
     now = datetime.now(pytz.utc)
     ends = (now + timedelta(hours=1.5)).isoformat()  # 4h window, start now-2.5h -> slot 1h -> idx 2
